@@ -195,6 +195,41 @@ class GateStateTests(unittest.TestCase):
         self.assertEqual(manager.MANAGER_GATE.resolve(patched, arch="x64"),
                          ("patched", 0, gate))
 
+    def test_current_hub_x64_ui_message_gate_and_patch(self):
+        # Hub 1.5.22 Linux x64, file offset 0x9d266d3, ValidateAndOnboardAccount
+        # error builder. Redirect it to the success block at 0x9d266b4.
+        source = bytes.fromhex(
+            "488944246048898c24a000000048895c2458488994249800")
+        state, offset, gate = manager.HUB_GATE_X64.resolve(source, arch="x64")
+        self.assertEqual((state, offset, gate), ("unpatched", 0, manager.HUB_GATE_X64))
+        patched = gate.fix + source[len(gate.fix):]
+        self.assertEqual(manager.HUB_GATE_X64.resolve(patched, arch="x64"),
+                         ("patched", 0, gate))
+        self.assertEqual(manager.EXTENSION_GATE.resolve(source, arch="x64"),
+                         ("unpatched", 0, manager.HUB_GATE_X64))
+        self.assertEqual(manager.EXTENSION_GATE.resolve(patched, arch="x64"),
+                         ("patched", 0, manager.HUB_GATE_X64))
+
+    def test_extension_gate_falls_back_to_older_hub_signature(self):
+        old = bytes.fromhex("80780800743b488b54247048895060")
+        self.assertEqual(manager.EXTENSION_GATE.resolve(old, arch="x64"),
+                         ("unpatched", 0, manager.MANAGER_GATE_X64))
+        both = bytes.fromhex(
+            "488944246048898c24a000000048895c2458488994249800"
+            "80780800743b488b54247048895060")
+        self.assertEqual(manager.EXTENSION_GATE.resolve(both, arch="x64"),
+                         ("unpatched", 0, manager.HUB_GATE_X64))
+
+    def test_current_manager_x64_hub_1522_signature_and_patch(self):
+        # Hub 1.5.22 Linux x64, file offset 0x9d25994, SHA256
+        # 315ce537334df8812d7936b417e2e1adb6327fd4671b1826227b954b8163fb7f.
+        source = bytes.fromhex("80780800743e488b54247848895060")
+        state, offset, gate = manager.MANAGER_GATE.resolve(source, arch="x64")
+        self.assertEqual((state, offset, gate), ("unpatched", 0, manager.MANAGER_GATE_X64))
+        patched = gate.fix + source[len(gate.fix):]
+        self.assertEqual(manager.MANAGER_GATE.resolve(patched, arch="x64"),
+                         ("patched", 0, gate))
+
     def test_current_manager_arm64_signature_and_patch(self):
         # Manager 2.19.1 Linux ELF ARM64, file offset 0x6bd13e0, SHA256
         # 6f738eba385f68d66c83dfd50546346a30688422d364fa398d2f9155586853da.
@@ -302,6 +337,18 @@ class ExtensionTests(unittest.TestCase):
             with open(path, "rb") as f:
                 self.assertEqual(f.read(), original)
             self.assertFalse(os.path.exists(path + manager.BAK))
+
+    def test_backup_guard_rejects_hub_patched_copy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "agy.exe")
+            _write(path, b"same")
+            _write(path + manager.BAK, b"same")
+            def status(_, gate):
+                return (("patched", None) if gate is manager.HUB_GATE_X64
+                        else ("unpatched", None))
+            with mock.patch.object(manager, "gate_status", side_effect=status):
+                with self.assertRaises(OSError):
+                    manager.make_backup(path, binary=True)
 
     def test_shared_cli_extension_backup_stays_pristine_in_both_orders(self):
         for order in (("cli", "extension"), ("extension", "cli")):

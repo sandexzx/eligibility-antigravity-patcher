@@ -86,7 +86,7 @@ def _binary_backup_matches(path, bak):
         if arch != current_arch or os.path.getsize(path) != os.path.getsize(bak):
             return False
         with mapped(bak) as saved, mapped(path) as current:
-            for gate in (CLI_GATE, MANAGER_GATE):
+            for gate in (CLI_GATE, MANAGER_GATE, HUB_GATE_X64):
                 try:
                     state, off, g = gate.resolve(saved, ranges, arch)
                 except SignatureNotFound:
@@ -120,12 +120,12 @@ def make_backup(path, binary=False):
     bak = path + BAK
     if os.path.exists(bak):
         if _files_equal(path, bak):
-            if not binary or not any(gate_status(bak, gate)[0] == "patched" for gate in (CLI_GATE, MANAGER_GATE)):
+            if not binary or not any(gate_status(bak, gate)[0] == "patched" for gate in (CLI_GATE, MANAGER_GATE, HUB_GATE_X64)):
                 return bak
             raise OSError("backup already contains a binary patch; restore a pristine original before applying another target")
         if binary and _binary_backup_matches(path, bak):
             return bak
-    if binary and any(gate_status(path, gate)[0] == "patched" for gate in (CLI_GATE, MANAGER_GATE)):
+    if binary and any(gate_status(path, gate)[0] == "patched" for gate in (CLI_GATE, MANAGER_GATE, HUB_GATE_X64)):
         raise OSError("cannot verify a pristine backup for the existing binary patch; restore the original before applying another target")
     if os.path.exists(bak):
         info(f"backup is stale (app updated) — refreshing {os.path.basename(path)}{BAK}")
@@ -517,6 +517,20 @@ class MultiGate:
             return matches[0]
         raise SignatureNotFound("no architecture gate signature matched (unsupported version?)")
 
+class PreferredGate:
+    """Use the first matching gate, preferring a newer signature over a fallback."""
+    def __init__(self, *gates, desc=""):
+        self.gates, self.desc = gates, desc
+    def resolve(self, data, ranges=None, arch=None):
+        for g in self.gates:
+            if arch is not None and getattr(g, "arch", None) is not None and g.arch != arch:
+                continue
+            try:
+                return g.resolve(data, ranges, arch)
+            except SignatureNotFound:
+                continue
+        raise SignatureNotFound("no preferred gate signature matched (unsupported version?)")
+
 def gate_status(path, gate):
     try:
         ranges, arch = executable_info(path)
@@ -660,11 +674,13 @@ def cli_default_paths():
     return _dedup_newest(cands)
 
 # Manager auth result
-# Manager 2.19.1 Windows x64: force hasValidAuth and fall through to token attachment.
-# cmp byte[rax+8],0 ; je ; mov rdx,[rsp+0x70] ; mov [rax+0x60],rdx
+# Manager 2.19.1 Windows x64 / hub 1.5.22 Linux x64: force hasValidAuth and
+# fall through to token attachment.
+# cmp byte[rax+8],0 ; je ; mov rdx,[rsp+0x70 or 0x78] ; mov [rax+0x60],rdx
+# Only the stack slot and branch displacement vary; the other instructions are fixed.
 # Replacing cmp/je with mov byte[rax+8],1 ; nop*2 selects the success path.
-MANAGER_GATE_X64 = Gate(rb"\x80\x78\x08\x00\x74.\x48\x8b\x54\x24\x70\x48\x89\x50\x60",
-                        rb"\xc6\x40\x08\x01\x90\x90\x48\x8b\x54\x24\x70\x48\x89\x50\x60",
+MANAGER_GATE_X64 = Gate(rb"\x80\x78\x08\x00\x74.\x48\x8b\x54\x24.\x48\x89\x50\x60",
+                        rb"\xc6\x40\x08\x01\x90\x90\x48\x8b\x54\x24.\x48\x89\x50\x60",
                         b"\xc6\x40\x08\x01\x90\x90", desc="hasValidAuth=true", arch="x64")
 
 # Manager 2.19.1 Linux arm64: verified against the archive's language_server.
@@ -681,10 +697,19 @@ MANAGER_GATE_ARM64 = Gate(rb"\x03\x20\x40\x39[\x03\x23\x43\x63\x83\xa3\xc3\xe3].
 
 MANAGER_GATE = MultiGate(MANAGER_GATE_X64, MANAGER_GATE_ARM64, desc="hasValidAuth=true")
 
-# Extension 1.7.0 uses agy 1.3.0 --hub: its verified Windows x64 validator
-# has the same cmp/je and token-attachment instructions as Manager 2.19.1.
+# Extension 1.13.0 uses agy 1.5.22 --hub. Newer builds return a success
+# AuthResult from ValidateAndOnboardAccount, but the ineligible path still
+# fills AuthResult.uiMessage and the ineligible oneof. Redirect that error
+# builder to the success block so GetAuthStatus returns only hasValidAuth.
+# Older builds keep the MANAGER_GATE_X64 cmp/je fallback.
 # ARM64 extension builds require their own verification before enabling them.
-EXTENSION_GATE = MultiGate(MANAGER_GATE_X64, desc="hub hasValidAuth=true")
+HUB_GATE_X64 = Gate(rb"\x48\x89\x44\x24\x60\x48\x89\x8c\x24\xa0\x00\x00\x00"
+                    rb"\x48\x89\x5c\x24\x58\x48\x89\x94\x24\x98\x00",
+                    rb"\xe9\xdc\xff\xff\xff\x48\x89\x8c\x24\xa0\x00\x00\x00"
+                    rb"\x48\x89\x5c\x24\x58\x48\x89\x94\x24\x98\x00",
+                    b"\xe9\xdc\xff\xff\xff", desc="hub eligible result", arch="x64")
+
+EXTENSION_GATE = PreferredGate(HUB_GATE_X64, MANAGER_GATE_X64, desc="hub eligible result")
 
 def extension_default_paths():
     return _dedup_newest([os.path.join(os.path.expanduser("~"), ".gemini", "bin", _bin("agy"))])
