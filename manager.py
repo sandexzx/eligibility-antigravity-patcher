@@ -86,7 +86,7 @@ def _binary_backup_matches(path, bak):
         if arch != current_arch or os.path.getsize(path) != os.path.getsize(bak):
             return False
         with mapped(bak) as saved, mapped(path) as current:
-            for gate in (CLI_GATE, MANAGER_GATE, HUB_GATE_X64):
+            for gate in (CLI_GATE, MANAGER_GATE, EXTENSION_GATE_X64):
                 try:
                     state, off, g = gate.resolve(saved, ranges, arch)
                 except SignatureNotFound:
@@ -120,12 +120,12 @@ def make_backup(path, binary=False):
     bak = path + BAK
     if os.path.exists(bak):
         if _files_equal(path, bak):
-            if not binary or not any(gate_status(bak, gate)[0] == "patched" for gate in (CLI_GATE, MANAGER_GATE, HUB_GATE_X64)):
+            if not binary or not any(gate_status(bak, gate)[0] == "patched" for gate in (CLI_GATE, MANAGER_GATE, EXTENSION_GATE_X64)):
                 return bak
             raise OSError("backup already contains a binary patch; restore a pristine original before applying another target")
         if binary and _binary_backup_matches(path, bak):
             return bak
-    if binary and any(gate_status(path, gate)[0] == "patched" for gate in (CLI_GATE, MANAGER_GATE, HUB_GATE_X64)):
+    if binary and any(gate_status(path, gate)[0] == "patched" for gate in (CLI_GATE, MANAGER_GATE, EXTENSION_GATE_X64)):
         raise OSError("cannot verify a pristine backup for the existing binary patch; restore the original before applying another target")
     if os.path.exists(bak):
         info(f"backup is stale (app updated) — refreshing {os.path.basename(path)}{BAK}")
@@ -697,19 +697,23 @@ MANAGER_GATE_ARM64 = Gate(rb"\x03\x20\x40\x39[\x03\x23\x43\x63\x83\xa3\xc3\xe3].
 
 MANAGER_GATE = MultiGate(MANAGER_GATE_X64, MANAGER_GATE_ARM64, desc="hasValidAuth=true")
 
-# Extension 1.13.0 uses agy 1.5.22 --hub. Newer builds return a success
-# AuthResult from ValidateAndOnboardAccount, but the ineligible path still
-# fills AuthResult.uiMessage and the ineligible oneof. Redirect that error
-# builder to the success block so GetAuthStatus returns only hasValidAuth.
+# Extension (agy 1.5.30 Linux x64 --hub): authclient.ValidateAndOnboardAccount
+# calls checkFreeTierEligibility, then tests the returned error and exits with
+# it. Redirect that error branch to the hasValidAuth success block so the hub
+# never reports the ineligible free tier. The onboarding path stays intact.
+#   call checkFreeTierEligibility ; nop ; test rax,rax ; jne error
+#   -> call checkFreeTierEligibility ; nop ; test rax,rax ; jmp success
+# The call displacement, the stack slot, and the shared tail are kept fixed.
 # Older builds keep the MANAGER_GATE_X64 cmp/je fallback.
 # ARM64 extension builds require their own verification before enabling them.
-HUB_GATE_X64 = Gate(rb"\x48\x89\x44\x24\x60\x48\x89\x8c\x24\xa0\x00\x00\x00"
-                    rb"\x48\x89\x5c\x24\x58\x48\x89\x94\x24\x98\x00",
-                    rb"\xe9\xdc\xff\xff\xff\x48\x89\x8c\x24\xa0\x00\x00\x00"
-                    rb"\x48\x89\x5c\x24\x58\x48\x89\x94\x24\x98\x00",
-                    b"\xe9\xdc\xff\xff\xff", desc="hub eligible result", arch="x64")
+EXTENSION_GATE_X64 = Gate(rb"\xe8....\x0f\x1f\x00\x48\x85\xc0\x0f\x85....\x4c\x8b\x54\x24\x40"
+                          rb"\x4d\x85\xd2\x74\x06\x4d\x8b\x52\x08\xeb\x07\x45\x31\xd2",
+                          rb"\xe8....\x0f\x1f\x00\x48\x85\xc0\xe9\x9f\x01\x00\x00\x90\x4c\x8b\x54\x24\x40"
+                          rb"\x4d\x85\xd2\x74\x06\x4d\x8b\x52\x08\xeb\x07\x45\x31\xd2",
+                          b"\xe9\x9f\x01\x00\x00\x90", offset=11,
+                          desc="extension eligible result", arch="x64")
 
-EXTENSION_GATE = PreferredGate(HUB_GATE_X64, MANAGER_GATE_X64, desc="hub eligible result")
+EXTENSION_GATE = PreferredGate(EXTENSION_GATE_X64, MANAGER_GATE_X64, desc="extension eligible result")
 
 def extension_default_paths():
     return _dedup_newest([os.path.join(os.path.expanduser("~"), ".gemini", "bin", _bin("agy"))])

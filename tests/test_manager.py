@@ -195,30 +195,34 @@ class GateStateTests(unittest.TestCase):
         self.assertEqual(manager.MANAGER_GATE.resolve(patched, arch="x64"),
                          ("patched", 0, gate))
 
-    def test_current_hub_x64_ui_message_gate_and_patch(self):
-        # Hub 1.5.22 Linux x64, file offset 0x9d266d3, ValidateAndOnboardAccount
-        # error builder. Redirect it to the success block at 0x9d266b4.
+    def test_current_extension_x64_free_tier_gate_and_patch(self):
+        # agy 1.5.30 Linux x64, file offset 0xc558ba3 inside
+        # authclient.ValidateAndOnboardAccount: the branch taken when
+        # checkFreeTierEligibility reports an ineligible account. Jump to the
+        # hasValidAuth success block at 0xc558d47 instead of returning it.
         source = bytes.fromhex(
-            "488944246048898c24a000000048895c2458488994249800")
-        state, offset, gate = manager.HUB_GATE_X64.resolve(source, arch="x64")
-        self.assertEqual((state, offset, gate), ("unpatched", 0, manager.HUB_GATE_X64))
-        patched = gate.fix + source[len(gate.fix):]
-        self.assertEqual(manager.HUB_GATE_X64.resolve(patched, arch="x64"),
-                         ("patched", 0, gate))
+            "e8230200000f1f004885c00f85b80100004c8b542440"
+            "4d85d274064d8b5208eb074531d2")
+        state, offset, gate = manager.EXTENSION_GATE_X64.resolve(source, arch="x64")
+        self.assertEqual((state, offset, gate), ("unpatched", 11, manager.EXTENSION_GATE_X64))
+        patched = source[:11] + gate.fix + source[17:]
+        self.assertEqual(manager.EXTENSION_GATE_X64.resolve(patched, arch="x64"),
+                         ("patched", 11, gate))
         self.assertEqual(manager.EXTENSION_GATE.resolve(source, arch="x64"),
-                         ("unpatched", 0, manager.HUB_GATE_X64))
+                         ("unpatched", 11, manager.EXTENSION_GATE_X64))
         self.assertEqual(manager.EXTENSION_GATE.resolve(patched, arch="x64"),
-                         ("patched", 0, manager.HUB_GATE_X64))
+                         ("patched", 11, manager.EXTENSION_GATE_X64))
 
-    def test_extension_gate_falls_back_to_older_hub_signature(self):
+    def test_extension_gate_falls_back_to_manager_signature(self):
         old = bytes.fromhex("80780800743b488b54247048895060")
         self.assertEqual(manager.EXTENSION_GATE.resolve(old, arch="x64"),
                          ("unpatched", 0, manager.MANAGER_GATE_X64))
         both = bytes.fromhex(
-            "488944246048898c24a000000048895c2458488994249800"
+            "e8230200000f1f004885c00f85b80100004c8b542440"
+            "4d85d274064d8b5208eb074531d2"
             "80780800743b488b54247048895060")
         self.assertEqual(manager.EXTENSION_GATE.resolve(both, arch="x64"),
-                         ("unpatched", 0, manager.HUB_GATE_X64))
+                         ("unpatched", 11, manager.EXTENSION_GATE_X64))
 
     def test_current_manager_x64_hub_1522_signature_and_patch(self):
         # Hub 1.5.22 Linux x64, file offset 0x9d25994, SHA256
@@ -344,7 +348,7 @@ class ExtensionTests(unittest.TestCase):
             _write(path, b"same")
             _write(path + manager.BAK, b"same")
             def status(_, gate):
-                return (("patched", None) if gate is manager.HUB_GATE_X64
+                return (("patched", None) if gate is manager.EXTENSION_GATE_X64
                         else ("unpatched", None))
             with mock.patch.object(manager, "gate_status", side_effect=status):
                 with self.assertRaises(OSError):
