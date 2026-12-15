@@ -705,15 +705,34 @@ MANAGER_GATE = MultiGate(MANAGER_GATE_X64, MANAGER_GATE_ARM64, desc="hasValidAut
 #   -> call checkFreeTierEligibility ; nop ; test rax,rax ; jmp success
 # The call displacement and the branch displacement vary; the stack slot and
 # the shared tail are kept fixed.
-# Older builds keep the MANAGER_GATE_X64 cmp/je fallback.
-# ARM64 extension builds require their own verification before enabling them.
-EXTENSION_GATE_X64 = Gate(rb"\xe8....\x0f\x1f\x00\x48\x85\xc0\x0f\x85....\x48\x8b\x4c\x24\x78"
-                          rb"\x48\x85\xc9\x74\x06\x48\x8b\x49\x08\xeb\x07\x31\xc9",
-                          rb"\xe8....\x0f\x1f\x00\x48\x85\xc0\xe9\x83\x03\x00\x00\x90\x48\x8b\x4c\x24\x78"
-                          rb"\x48\x85\xc9\x74\x06\x48\x8b\x49\x08\xeb\x07\x31\xc9",
-                          b"\xe9\x83\x03\x00\x00\x90", offset=11,
-                          desc="extension eligible result", arch="x64")
+EXTENSION_GATE_X64_AGY_1531 = Gate(
+    rb"\xe8....\x0f\x1f\x00\x48\x85\xc0\x0f\x85....\x48\x8b\x4c\x24\x78"
+    rb"\x48\x85\xc9\x74\x06\x48\x8b\x49\x08\xeb\x07\x31\xc9",
+    rb"\xe8....\x0f\x1f\x00\x48\x85\xc0\xe9\x83\x03\x00\x00\x90\x48\x8b\x4c\x24\x78"
+    rb"\x48\x85\xc9\x74\x06\x48\x8b\x49\x08\xeb\x07\x31\xc9",
+    b"\xe9\x83\x03\x00\x00\x90", offset=11,
+    desc="extension eligible result (agy 1.5.31)", arch="x64")
 
+# Extension (agy 1.5.30 Linux x64 --hub): the same free-tier error branch, but
+# this build keeps the error in r10 and reads it from stack slot 0x40.
+#   call checkFreeTierEligibility ; nop ; test rax,rax ; jne error
+#   -> call checkFreeTierEligibility ; nop ; test rax,rax ; jmp success
+# Both layouts stay supported because 1.5.30 is still the production build and
+# the jump displacement differs per build, so one Gate cannot serve both.
+EXTENSION_GATE_X64_AGY_1530 = Gate(
+    rb"\xe8....\x0f\x1f\x00\x48\x85\xc0\x0f\x85....\x4c\x8b\x54\x24\x40"
+    rb"\x4d\x85\xd2\x74\x06\x4d\x8b\x52\x08\xeb\x07\x45\x31\xd2",
+    rb"\xe8....\x0f\x1f\x00\x48\x85\xc0\xe9\x9f\x01\x00\x00\x90\x4c\x8b\x54\x24\x40"
+    rb"\x4d\x85\xd2\x74\x06\x4d\x8b\x52\x08\xeb\x07\x45\x31\xd2",
+    b"\xe9\x9f\x01\x00\x00\x90", offset=11,
+    desc="extension eligible result (agy 1.5.30)", arch="x64")
+
+EXTENSION_GATE_X64 = MultiGate(EXTENSION_GATE_X64_AGY_1531, EXTENSION_GATE_X64_AGY_1530,
+                               desc="extension eligible result (x64)")
+
+# Older builds keep the MANAGER_GATE_X64 cmp/je fallback, so it stays behind
+# the two layouts above.
+# ARM64 extension builds require their own verification before enabling them.
 EXTENSION_GATE = PreferredGate(EXTENSION_GATE_X64, MANAGER_GATE_X64, desc="extension eligible result")
 
 def extension_default_paths():

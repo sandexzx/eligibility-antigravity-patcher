@@ -196,25 +196,32 @@ class GateStateTests(unittest.TestCase):
                          ("patched", 0, gate))
 
     def test_current_extension_x64_free_tier_gate_and_patch(self):
-        # agy 1.5.31 Linux x64, file offset 0xc849ea3 inside
         # authclient.ValidateAndOnboardAccount: the branch taken when
-        # checkFreeTierEligibility reports an ineligible account. Jump to the
-        # hasValidAuth success block at 0xc84a22b instead of returning it.
-        source = bytes.fromhex(
-            "e8830400000f1f004885c00f85ce030000488b4c2478"
-            "4885c97406488b4908eb0731c9")
-        state, offset, gate = manager.EXTENSION_GATE_X64.resolve(source, arch="x64")
-        self.assertEqual((state, offset, gate), ("unpatched", 11, manager.EXTENSION_GATE_X64))
-        # The 5-byte jmp replaces the 6-byte jne; its displacement is measured
-        # from offset 11 + 5 and must land on the success block at 0x393.
-        self.assertEqual(gate.fix, bytes.fromhex("e98303000090"))
-        patched = source[:11] + gate.fix + source[17:]
-        self.assertEqual(manager.EXTENSION_GATE_X64.resolve(patched, arch="x64"),
-                         ("patched", 11, gate))
-        self.assertEqual(manager.EXTENSION_GATE.resolve(source, arch="x64"),
-                         ("unpatched", 11, manager.EXTENSION_GATE_X64))
-        self.assertEqual(manager.EXTENSION_GATE.resolve(patched, arch="x64"),
-                         ("patched", 11, manager.EXTENSION_GATE_X64))
+        # checkFreeTierEligibility reports an ineligible account. The patch
+        # jumps to the hasValidAuth success block in the same function.
+        cases = (
+            # agy 1.5.31 Linux x64, branch at file offset 0xc849eae.
+            ("e8830400000f1f004885c00f85ce030000488b4c2478"
+             "4885c97406488b4908eb0731c9",
+             manager.EXTENSION_GATE_X64_AGY_1531),
+            # agy 1.5.30 Linux x64, branch at file offset 0xc558ba3; the
+            # success block with `mov byte [rax+8],1` sits at 0xc558d47.
+            ("e8230200000f1f004885c00f85b80100004c8b542440"
+             "4d85d274064d8b5208eb074531d2",
+             manager.EXTENSION_GATE_X64_AGY_1530),
+        )
+        for raw, expected in cases:
+            with self.subTest(gate=expected.desc):
+                source = bytes.fromhex(raw)
+                state, offset, gate = manager.EXTENSION_GATE_X64.resolve(source, arch="x64")
+                self.assertEqual((state, offset, gate), ("unpatched", 11, expected))
+                patched = source[:11] + gate.fix + source[17:]
+                self.assertEqual(manager.EXTENSION_GATE_X64.resolve(patched, arch="x64"),
+                                 ("patched", 11, expected))
+                self.assertEqual(manager.EXTENSION_GATE.resolve(source, arch="x64"),
+                                 ("unpatched", 11, expected))
+                self.assertEqual(manager.EXTENSION_GATE.resolve(patched, arch="x64"),
+                                 ("patched", 11, expected))
 
     def test_extension_gate_falls_back_to_manager_signature(self):
         old = bytes.fromhex("80780800743b488b54247048895060")
@@ -225,7 +232,7 @@ class GateStateTests(unittest.TestCase):
             "4885c97406488b4908eb0731c9"
             "80780800743b488b54247048895060")
         self.assertEqual(manager.EXTENSION_GATE.resolve(both, arch="x64"),
-                         ("unpatched", 11, manager.EXTENSION_GATE_X64))
+                         ("unpatched", 11, manager.EXTENSION_GATE_X64_AGY_1531))
 
     def test_current_manager_x64_hub_1522_signature_and_patch(self):
         # Hub 1.5.22 Linux x64, file offset 0x9d25994, SHA256
