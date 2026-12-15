@@ -709,9 +709,9 @@ MANAGER_GATE = MultiGate(MANAGER_GATE_X64, MANAGER_GATE_ARM64, desc="hasValidAut
 # ARM64 extension builds require their own verification before enabling them.
 EXTENSION_GATE_X64 = Gate(rb"\xe8....\x0f\x1f\x00\x48\x85\xc0\x0f\x85....\x48\x8b\x4c\x24\x78"
                           rb"\x48\x85\xc9\x74\x06\x48\x8b\x49\x08\xeb\x07\x31\xc9",
-                          rb"\xe8....\x0f\x1f\x00\x48\x85\xc0\xe9\x82\x03\x00\x00\x90\x48\x8b\x4c\x24\x78"
+                          rb"\xe8....\x0f\x1f\x00\x48\x85\xc0\xe9\x83\x03\x00\x00\x90\x48\x8b\x4c\x24\x78"
                           rb"\x48\x85\xc9\x74\x06\x48\x8b\x49\x08\xeb\x07\x31\xc9",
-                          b"\xe9\x82\x03\x00\x00\x90", offset=11,
+                          b"\xe9\x83\x03\x00\x00\x90", offset=11,
                           desc="extension eligible result", arch="x64")
 
 EXTENSION_GATE = PreferredGate(EXTENSION_GATE_X64, MANAGER_GATE_X64, desc="extension eligible result")

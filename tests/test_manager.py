@@ -205,6 +205,9 @@ class GateStateTests(unittest.TestCase):
             "4885c97406488b4908eb0731c9")
         state, offset, gate = manager.EXTENSION_GATE_X64.resolve(source, arch="x64")
         self.assertEqual((state, offset, gate), ("unpatched", 11, manager.EXTENSION_GATE_X64))
+        # The 5-byte jmp replaces the 6-byte jne; its displacement is measured
+        # from offset 11 + 5 and must land on the success block at 0x393.
+        self.assertEqual(gate.fix, bytes.fromhex("e98303000090"))
         patched = source[:11] + gate.fix + source[17:]
         self.assertEqual(manager.EXTENSION_GATE_X64.resolve(patched, arch="x64"),
                          ("patched", 11, gate))
