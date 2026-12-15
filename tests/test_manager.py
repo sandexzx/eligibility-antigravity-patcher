@@ -196,13 +196,13 @@ class GateStateTests(unittest.TestCase):
                          ("patched", 0, gate))
 
     def test_current_extension_x64_free_tier_gate_and_patch(self):
-        # agy 1.5.30 Linux x64, file offset 0xc558ba3 inside
+        # agy 1.5.31 Linux x64, file offset 0xc849ea3 inside
         # authclient.ValidateAndOnboardAccount: the branch taken when
         # checkFreeTierEligibility reports an ineligible account. Jump to the
-        # hasValidAuth success block at 0xc558d47 instead of returning it.
+        # hasValidAuth success block at 0xc84a22b instead of returning it.
         source = bytes.fromhex(
-            "e8230200000f1f004885c00f85b80100004c8b542440"
-            "4d85d274064d8b5208eb074531d2")
+            "e8830400000f1f004885c00f85ce030000488b4c2478"
+            "4885c97406488b4908eb0731c9")
         state, offset, gate = manager.EXTENSION_GATE_X64.resolve(source, arch="x64")
         self.assertEqual((state, offset, gate), ("unpatched", 11, manager.EXTENSION_GATE_X64))
         patched = source[:11] + gate.fix + source[17:]
@@ -218,8 +218,8 @@ class GateStateTests(unittest.TestCase):
         self.assertEqual(manager.EXTENSION_GATE.resolve(old, arch="x64"),
                          ("unpatched", 0, manager.MANAGER_GATE_X64))
         both = bytes.fromhex(
-            "e8230200000f1f004885c00f85b80100004c8b542440"
-            "4d85d274064d8b5208eb074531d2"
+            "e8830400000f1f004885c00f85ce030000488b4c2478"
+            "4885c97406488b4908eb0731c9"
             "80780800743b488b54247048895060")
         self.assertEqual(manager.EXTENSION_GATE.resolve(both, arch="x64"),
                          ("unpatched", 11, manager.EXTENSION_GATE_X64))
